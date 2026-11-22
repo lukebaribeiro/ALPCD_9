@@ -4,7 +4,14 @@ ENGLISH = 2
 
 
 def english_translation(exercise):
-    """Devolve a tradução inglesa. Se não houver, a primeira que existir."""
+    """Devolve a tradução inglesa. Se não houver, a primeira que existir.
+
+    >>> english_translation({"translations": [{"language": 7, "name": "Supino"},
+    ...                                       {"language": 2, "name": "Bench Press"}]})["name"]
+    'Bench Press'
+    >>> english_translation({"translations": []})
+    {}
+    """
     traducoes = exercise.get("translations", [])
     for traducao in traducoes:
         if traducao.get("language") == ENGLISH:
@@ -24,7 +31,13 @@ def summarize(exercise):
 
 
 def clean_html(texto):
-    """Tira as tags HTML das descrições."""
+    """Tira as tags HTML das descrições.
+
+    >>> clean_html("<ol>\\n<li>Hold the bar.</li><li>Lower it.</li></ol>")
+    'Hold the bar. Lower it.'
+    >>> clean_html("")
+    ''
+    """
     if not texto:
         return ""
     texto = re.sub(r"<[^>]+>", " ", texto)   # tags -> espaço
@@ -57,7 +70,13 @@ EQUIPMENT_REGEX = {
 
 
 def count_equipment(exercises):
-    """Conta as menções a cada equipamento, do mais para o menos falado."""
+    """Conta as menções a cada equipamento, do mais para o menos falado.
+
+    >>> ex = {"translations": [{"language": 2,
+    ...       "description": "<p>Lie on the bench and hold the bar.</p><p>Use a bench.</p>"}]}
+    >>> count_equipment([ex])
+    [{'bench': 2}, {'barbell': 1}]
+    """
     contagem = {nome: 0 for nome in EQUIPMENT_REGEX}
     for exercise in exercises:
         descricao = english_translation(exercise).get("description", "")
@@ -108,6 +127,11 @@ def effort_with_reason(exercise):
 
     A primeira regra que se aplicar decide: primeiro categoria e nome,
     depois descrição, e por fim o número de músculos.
+
+    >>> ex = {"category": {"name": "Chest"}, "muscles": [{}], "muscles_secondary": [{}, {}],
+    ...       "translations": [{"language": 2, "name": "Bench Press", "description": ""}]}
+    >>> effort_with_reason(ex)
+    ('compound', "o nome contém 'Press'")
     """
     traducao = english_translation(exercise)
     nome = traducao.get("name", "")

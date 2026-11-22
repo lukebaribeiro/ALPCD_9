@@ -1,20 +1,12 @@
-"""
-export.py — Exportação do plano de treino para CSV (alínea e).
-"""
-
 import csv
 
 COLUNAS = ["group", "id", "name", "type", "category", "equipment"]
 
 
 def to_csv(plano, caminho):
-    """Escreve o plano num ficheiro CSV e devolve o número de registos escritos.
-
-    Uma linha por exercício. A lista de equipamento é guardada numa só
-    célula, separada por "; " (ex.: "Barbell; Bench").
-    """
+    """Escreve o plano num CSV e devolve quantas linhas escreveu."""
     registos = 0
-    # newline="" evita linhas em branco a mais no Windows; utf-8 mantém os acentos
+    # newline="" evita linhas em branco no Windows
     with open(caminho, "w", newline="", encoding="utf-8") as ficheiro:
         writer = csv.DictWriter(ficheiro, fieldnames=COLUNAS)
         writer.writeheader()
@@ -26,7 +18,7 @@ def to_csv(plano, caminho):
                     "name": ex["name"],
                     "type": ex["type"],
                     "category": ex["category"],
-                    "equipment": "; ".join(ex["equipment"]),
+                    "equipment": "; ".join(ex["equipment"]),  # tudo numa célula
                 })
                 registos += 1
     return registos

@@ -76,3 +76,71 @@ def scrape_index():
     if not exercicios:
         raise ValueError("Índice vazio: o html do site pode ter mudado.")
     return exercicios
+# =====================================================================
+# b) Strength standards de um exercício
+# =====================================================================
+
+def para_numero(texto):
+    """Transforma o texto de uma célula (ex.: "1,005") num número."""
+    limpo = re.sub(r"[^\d.]", "", texto)   # fica só com dígitos e ponto
+    if limpo == "":
+        return None
+    return float(limpo)
+
+
+def extrair_tabelas(soup):
+    """Devolve as tabelas por peso corporal: a 1.ª é a masculina, a 2.ª a feminina."""
+    tabelas = []
+    for tabela in soup.find_all("table"):
+        linhas = tabela.find_all("tr")
+        # as tabelas que interessam começam pela coluna "BW" (bodyweight)
+        if not linhas or not linhas[0].text.strip().startswith("BW"):
+            continue
+        valores = []
+        for linha in linhas[1:]:
+            celulas = linha.find_all(["th", "td"])
+            if len(celulas) != 6:
+                continue
+            valores.append({"bodyweight_lb": para_numero(celulas[0].text),
+                            "Beginner": para_numero(celulas[1].text),
+                            "Novice": para_numero(celulas[2].text),
+                            "Intermediate": para_numero(celulas[3].text),
+                            "Advanced": para_numero(celulas[4].text),
+                            "Elite": para_numero(celulas[5].text)})
+        tabelas.append(valores)
+    return tabelas
+
+
+def extrair_relacionados(soup, slug):
+    """Lê os slugs da secção "More Exercises" da página."""
+    relacionados = []
+    titulo = soup.find(["h2", "h3"], string=re.compile("More Exercises"))
+    if titulo is None:
+        return relacionados
+    for a in titulo.find_all_next("a", href=True):
+        # só links do tipo .../strength-standards/<slug>
+        m = re.search(r"/strength-standards/([a-z0-9-]+)$", a["href"])
+        if m and m.group(1) != slug and m.group(1) not in relacionados:
+            relacionados.append(m.group(1))
+    return relacionados
+
+
+def scrape_exercise(slug):
+    """Alínea b): devolve os dados de força de um exercício dado o slug."""
+    # o /lb garante que os valores vêm em libras
+    soup = criar_soup(obter_html(f"{URL}/{slug}/lb"))
+
+    # tirar o sufixo, ex.: "Bench Press Standards (lb)" -> "Bench Press"
+    titulo = soup.find("h1").text.strip()
+    nome = re.sub(r"\s*(Strength )?Standards.*$", "", titulo)
+
+    tabelas = extrair_tabelas(soup)
+    if len(tabelas) < 2:
+        raise ValueError(f"Não encontrei as tabelas de '{slug}'.")
+
+    return {"name": nome,
+            "slug": slug,
+            "standards_male": tabelas[0],
+            "standards_female": tabelas[1],
+            "records": {},   # a página não mostra recordes mundiais
+            "related": extrair_relacionados(soup, slug)}

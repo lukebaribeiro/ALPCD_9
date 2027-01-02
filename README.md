@@ -177,3 +177,23 @@ dados reais da wger (categorias chest, back e arms).
 - A API não permite filtrar por dois músculos ao mesmo tempo, por isso `search` combina no máximo
   um músculo e uma categoria.
 - O programa depende da API wger estar disponível; sem ligação mostra uma mensagem de erro.
+
+
+## Parte 2 — strength standards (tp2.py)
+
+Obtém os strength standards do site strengthlevel.com por web scraping e junta-os aos exercícios da wger. Precisa também de `beautifulsoup4` e `lxml` (já incluídas no `requirements.txt`).
+
+```bash
+python3 tp2.py                # usa uma lista simulada de exercícios
+python3 tp2.py biceps chest   # usa exercícios reais da wger
+```
+
+No Windows, usar `python` em vez de `python3`.
+
+- **a)** Índice de exercícios (`slug`, `name`, `equipment`).
+- **b)** Standards de um exercício por peso corporal e sexo (exemplo: `bench-press`).
+- **c)** Junta a cada exercício da wger os campos `coverage`, `strengthlevel_slug` e os standards. O programa mostra também o nível de um atleta de referência (homem de 180 lb).
+
+**Boas práticas:** respeita o `robots.txt`, identifica-se com `User-Agent`, espera 1 segundo antes de cada página e guarda os standards em `cache.json`.
+
+**Limitações:** depende da estrutura HTML do site; alguns exercícios da wger não têm correspondência (`coverage: false`); o campo `records` pode vir vazio.

@@ -201,3 +201,198 @@ def scrape_exercise(slug):
     """Alínea b): strength standards do exercício com este slug."""
     soup = criar_soup(obter_html(f"{URL}/{slug}/lb"))
     return extrair_exercicio(soup, slug)
+
+# =====================================================================
+# c) Enriquecer os exercícios da wger
+# =====================================================================
+
+# nomes da wger que são diferentes no site
+IDS = {
+    "barbell biceps curl": "barbell-curl",
+    "biceps curls with barbell": "barbell-curl",
+    "biceps curls with dumbbell": "dumbbell-curl",
+    "biceps curls with sz-bar": "ez-bar-curl",
+    "benchpress": "bench-press",
+    "benchpress dumbbells": "dumbbell-bench-press",
+    "barbell squat": "squat",
+    "deadlifts": "deadlift",
+    "overhead press": "shoulder-press",
+    "lateral raises": "dumbbell-lateral-raise",
+}
+
+
+# Auxiliar: "Pull-Ups" e "pull ups" ficam iguais, e "Squats" fica "squat"
+def limpar_nome(nome):
+    """Nome em minúsculas, sem pontuação e sem o "s" do plural.
+
+    O "s" só sai em palavras com 4 ou mais letras e que não acabam em "ss"
+    (lookbehind), para não estragar "press".
+
+    >>> limpar_nome("Front Squats")
+    'front squat'
+    >>> limpar_nome("Pull-Ups")
+    'pull ups'
+    >>> limpar_nome("Bench Press")
+    'bench press'
+    """
+    nome = re.sub(r"[^a-z0-9]+", " ", nome.lower()).strip()
+    return re.sub(r"(?<=[a-z]{3})(?<!s)s\b", "", nome)
+
+
+def encontrar_slug(ex, index):
+    """Slug do site que corresponde ao exercício da wger, ou None."""
+    nome = limpar_nome(ex["name"])
+    nomes = {}
+    for item in index:
+        nomes[limpar_nome(item["name"])] = item["slug"]
+
+    # 1.º com o equipamento à frente (ex.: "dumbbell bench press")
+    for equipamento in ex.get("equipment", []):
+        chave = limpar_nome(equipamento) + " " + nome
+        if chave in nomes:
+            return nomes[chave]
+
+    # 2.º nome igual, 3.º tabela de nomes diferentes
+    slug = nomes.get(nome) or IDS.get(ex["name"].lower())
+
+    # ex.: "Overhead Press" com halteres -> "dumbbell-shoulder-press"
+    if "Dumbbell" in ex.get("equipment", []):
+        for item in index:
+            if item["slug"] == f"dumbbell-{slug}":
+                return item["slug"]
+
+    for item in index:
+        if item["slug"] == slug:
+            # um exercício com halteres não pode usar as cargas de outro equipamento
+            if "Dumbbell" in ex.get("equipment", []) and item["equipment"] != "Dumbbell":
+                return None
+            return slug
+
+    return None
+
+
+def enrich_exercise(ex, index, standards_cache):
+    """Alínea c): junta coverage, slug e standards ao exercício da wger."""
+    resultado = dict(ex)
+    slug = encontrar_slug(ex, index)
+
+    if slug is None:
+        resultado["coverage"] = False
+        return resultado
+
+    if slug not in standards_cache:       # só faz o pedido se não estiver na cache
+        standards_cache[slug] = scrape_exercise(slug)
+
+    resultado["coverage"] = True
+    resultado["strengthlevel_slug"] = slug
+    resultado["standards_male"] = standards_cache[slug]["standards_male"]
+    resultado["standards_female"] = standards_cache[slug]["standards_female"]
+    return resultado
+
+
+# Atleta de referência (escolhido por nós): homem de 180 lb
+SEXO = "male"
+PESO = 180
+# carga em lb (ou repetições) que o atleta faz em cada exercício
+CARGAS = {
+    "bench-press": 185, "squat": 245, "deadlift": 285, "barbell-curl": 85,
+    "shoulder-press": 115, "pull-ups": 8,
+    "dumbbell-curl": 35, "ez-bar-curl": 75, "dumbbell-bench-press": 65,
+}
+
+
+def nivel_atleta(resultado):
+    """Nível que o atleta de referência atinge num exercício com cobertura."""
+    carga = CARGAS.get(resultado["strengthlevel_slug"])
+    tabela = resultado["standards_" + SEXO]
+    if carga is None or not tabela:
+        return "sem carga de referência"
+
+    # linha com o peso corporal mais próximo
+    linha = min(tabela, key=lambda x: abs(x["bodyweight_lb"] - PESO))
+
+    nivel = "Abaixo de Beginner"
+    for n in NIVEIS:
+        if linha[n] is not None and carga >= linha[n]:
+            nivel = n
+    return nivel
+
+
+# Lista simulada de exercícios, com os campos da wger
+EXERCICIOS = [
+    {"id": 1, "name": "Bench Press", "category": "Chest", "muscles": ["Chest"], "equipment": ["Barbell"]},
+    {"id": 2, "name": "Barbell Squat", "category": "Legs", "muscles": ["Quads"], "equipment": ["Barbell"]},
+    {"id": 3, "name": "Deadlifts", "category": "Back", "muscles": ["Glutes"], "equipment": ["Barbell"]},
+    {"id": 4, "name": "Barbell Biceps Curl", "category": "Arms", "muscles": ["Biceps brachii"], "equipment": ["Barbell"]},
+    {"id": 5, "name": "Overhead Press", "category": "Shoulders", "muscles": ["Shoulders"], "equipment": ["Barbell"]},
+    {"id": 6, "name": "Pull-ups", "category": "Back", "muscles": ["Lats"], "equipment": ["Pull-up bar"]},
+    {"id": 7, "name": "Cable Fly", "category": "Chest", "muscles": ["Chest"], "equipment": ["Cable"]},
+]
+
+
+# Pipeline com o TP1: exercícios reais da wger
+def exercicios_wger(grupos, n=3):
+    """Treino construído com a API wger, usando o código do TP1."""
+    treino = []
+    for grupo in grupos:
+        for ex in api.get_exercises(api.resolve_filter(grupo), max_results=n):
+            treino.append(processing.summarize(ex))
+    return treino
+
+
+# Cache em ficheiro, como na ficha de requests
+def ler_cache(caminho="cache.json"):
+    """Lê a cache; {} se ainda não existir."""
+    if Path(caminho).exists():
+        with open(caminho, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return {}
+
+
+def guardar_cache(cache, caminho="cache.json"):
+    """Guarda a cache em JSON."""
+    with open(caminho, "w", encoding="utf-8") as f:
+        json.dump(cache, f, ensure_ascii=False, indent=2)
+
+
+# =====================================================================
+# MAIN
+# =====================================================================
+if __name__ == "__main__":
+    try:
+        # a)
+        index = scrape_index()
+        imprimir_json(index)
+        print("Nº de exercícios:", len(index))
+
+        # b)
+        cache = ler_cache()
+        if "bench-press" not in cache:
+            cache["bench-press"] = scrape_exercise("bench-press")
+        imprimir_json(cache["bench-press"])
+
+        # c) "python tp2.py biceps chest" usa a wger; sem argumentos usa a lista simulada
+        if len(sys.argv) > 1:
+            treino = exercicios_wger(sys.argv[1:])
+        else:
+            treino = EXERCICIOS
+
+        for ex in treino:
+            r = enrich_exercise(ex, index, cache)
+            # mostra o exercício enriquecido (sem as tabelas, que são grandes)
+            resumo = {k: v for k, v in r.items() if not k.startswith("standards_")}
+            if r["coverage"]:
+                nivel = nivel_atleta(r)
+                resumo["nivel_atleta"] = nivel
+                if nivel == "sem carga de referência" and r["standards_" + SEXO]:
+                    # sem carga definida: mostra o necessário para cada nível
+                    linha = min(r["standards_" + SEXO], key=lambda x: abs(x["bodyweight_lb"] - PESO))
+                    resumo["necessario_por_nivel"] = {n: linha[n] for n in NIVEIS}
+            imprimir_json(resumo)
+
+        guardar_cache(cache)
+
+    # OSError apanha os erros de rede (requests e robots.txt) e o PermissionError
+    except (OSError, api.APIError, ValueError) as erro:
+        print(f"Erro: {erro}", file=sys.stderr)
+        sys.exit(1)

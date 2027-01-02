@@ -76,71 +76,128 @@ def scrape_index():
     if not exercicios:
         raise ValueError("Índice vazio: o html do site pode ter mudado.")
     return exercicios
+
 # =====================================================================
 # b) Strength standards de um exercício
 # =====================================================================
 
-def para_numero(texto):
-    """Transforma o texto de uma célula (ex.: "1,005") num número."""
-    limpo = re.sub(r"[^\d.]", "", texto)   # fica só com dígitos e ponto
-    if limpo == "":
-        return None
-    return float(limpo)
+# Auxiliar: "107 lb" -> 107.0 e "< 1" -> 0.0
+def limpar_numero(texto):
+    """Converte o texto de uma célula em float (None se não tiver número).
+
+    >>> limpar_numero("1,005 lb")
+    1005.0
+    >>> limpar_numero("< 1")
+    0.0
+    >>> limpar_numero("-") is None
+    True
+    """
+    texto = texto.replace(",", "")
+    if "<" in texto:
+        return 0.0
+    m = re.search(r"[+-]?\d+(\.\d+)?", texto)
+    if m:
+        return float(m.group())
+    return None
 
 
+# Auxiliar: tabelas por peso corporal, uma por sexo
 def extrair_tabelas(soup):
-    """Devolve as tabelas por peso corporal: a 1.ª é a masculina, a 2.ª a feminina."""
-    tabelas = []
+    """Tabelas por peso corporal: {'male': [...], 'female': [...]}."""
+    tabelas = {"male": [], "female": []}
+
     for tabela in soup.find_all("table"):
-        linhas = tabela.find_all("tr")
-        # as tabelas que interessam começam pela coluna "BW" (bodyweight)
-        if not linhas or not linhas[0].text.strip().startswith("BW"):
+        trs = tabela.find_all("tr")
+        if not trs:
             continue
-        valores = []
-        for linha in linhas[1:]:
-            celulas = linha.find_all(["th", "td"])
-            if len(celulas) != 6:
+        cabecalho = trs[0].text.strip()
+
+        # só interessam as tabelas que começam em BW / Bodyweight
+        if not re.match(r"BW|Bodyweight", cabecalho):
+            continue
+
+        # o último título antes da tabela diz o sexo
+        titulo = tabela.find_previous(string=re.compile(r"\b(Male|Female)\b.*Standards"))
+        if titulo is None:
+            continue
+        sexo = "female" if "Female" in titulo else "male"
+
+        if tabelas[sexo]:       # já temos a deste sexo
+            continue
+
+        linhas = []
+        for tr in trs[1:]:
+            tds = tr.find_all("td")
+            if len(tds) < 6 or "x" in tds[1].text:    # "x" = rácios, não são cargas
                 continue
-            valores.append({"bodyweight_lb": para_numero(celulas[0].text),
-                            "Beginner": para_numero(celulas[1].text),
-                            "Novice": para_numero(celulas[2].text),
-                            "Intermediate": para_numero(celulas[3].text),
-                            "Advanced": para_numero(celulas[4].text),
-                            "Elite": para_numero(celulas[5].text)})
-        tabelas.append(valores)
+            linha = {"bodyweight_lb": limpar_numero(tds[0].text)}
+            for i, nivel in enumerate(NIVEIS):
+                linha[nivel] = limpar_numero(tds[i + 1].text)
+            linhas.append(linha)
+        tabelas[sexo] = linhas
+
     return tabelas
 
 
+# Auxiliar: recordes mundiais (se existirem na página)
+def extrair_recordes(texto):
+    """Recordes mundiais em lb; {} se o texto não os tiver."""
+    recordes = {}
+    for sexo in ["male", "female"]:
+        padrao = rf"\b{sexo}\b[^.]{{0,60}}?world record[^.]{{0,60}}?(\d[\d,]*)\s*lb"
+        m = re.search(padrao, texto, re.IGNORECASE)
+        if m:
+            recordes[sexo] = int(m.group(1).replace(",", ""))
+    return recordes
+
+
+# Auxiliar: exercícios relacionados (secção "More Exercises" da página)
 def extrair_relacionados(soup, slug):
-    """Lê os slugs da secção "More Exercises" da página."""
+    """Slugs da secção 'More Exercises' (sem o próprio exercício); [] se não existir."""
     relacionados = []
-    titulo = soup.find(["h2", "h3"], string=re.compile("More Exercises"))
+    titulo = soup.find("h2", string=re.compile("More Exercises"))
     if titulo is None:
         return relacionados
-    for a in titulo.find_all_next("a", href=True):
-        # só links do tipo .../strength-standards/<slug>
-        m = re.search(r"/strength-standards/([a-z0-9-]+)$", a["href"])
+    caixa = titulo.find_parent("div", class_="inline-exercise-modal")
+    if caixa is None:
+        return relacionados
+    for a in caixa.find_all("a", href=True):
+        m = re.search(r"/strength-standards/([\w-]+)", a["href"])
         if m and m.group(1) != slug and m.group(1) not in relacionados:
             relacionados.append(m.group(1))
     return relacionados
 
 
-def scrape_exercise(slug):
-    """Alínea b): devolve os dados de força de um exercício dado o slug."""
-    # o /lb garante que os valores vêm em libras
-    soup = criar_soup(obter_html(f"{URL}/{slug}/lb"))
+# Auxiliar: exercícios como as elevações medem repetições e não lb
+def extrair_unidade(soup):
+    """Devolve 'reps' ou 'lb'."""
+    for tabela in soup.find_all("table"):
+        cabecalho = tabela.find("tr").text
+        if "Strength Level" in cabecalho:
+            return "reps" if "Reps" in cabecalho else "lb"
+    return "lb"
 
-    # tirar o sufixo, ex.: "Bench Press Standards (lb)" -> "Bench Press"
-    titulo = soup.find("h1").text.strip()
-    nome = re.sub(r"\s*(Strength )?Standards.*$", "", titulo)
 
+def extrair_exercicio(soup, slug):
+    """Constrói o dicionário do exercício a partir do soup."""
+    h1 = soup.find("h1").text.strip()
+    nome = re.sub(r"\s+(Strength\s+)?Standards.*", "", h1)
     tabelas = extrair_tabelas(soup)
-    if len(tabelas) < 2:
-        raise ValueError(f"Não encontrei as tabelas de '{slug}'.")
+    if not tabelas["male"] and not tabelas["female"]:
+        raise ValueError(f"'{slug}' não tem tabelas de strength standards (o slug existe?)")
 
-    return {"name": nome,
-            "slug": slug,
-            "standards_male": tabelas[0],
-            "standards_female": tabelas[1],
-            "records": {},   # a página não mostra recordes mundiais
-            "related": extrair_relacionados(soup, slug)}
+    return {
+        "name": nome,
+        "slug": slug,
+        "unit": extrair_unidade(soup),
+        "standards_male": tabelas["male"],
+        "standards_female": tabelas["female"],
+        "records": extrair_recordes(soup.get_text(" ")),
+        "related": extrair_relacionados(soup, slug),
+    }
+
+
+def scrape_exercise(slug):
+    """Alínea b): strength standards do exercício com este slug."""
+    soup = criar_soup(obter_html(f"{URL}/{slug}/lb"))
+    return extrair_exercicio(soup, slug)
